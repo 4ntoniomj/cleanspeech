@@ -9,6 +9,5 @@ COPY ./requirements.txt .
 RUN pip install -r ./requirements.txt
 
 COPY ./cleanspeech.py .
-COPY ./input .
 
 CMD [ "python", "cleanspeech.py" ]

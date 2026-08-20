@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
     volumes:
       - ./output:/data/output
+      - ./input/video.mp4:/data/video.mp4
     deploy:
       resources:
         limits:
