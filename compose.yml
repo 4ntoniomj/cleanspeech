@@ -1,0 +1,13 @@
+services:
+  recorte:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes:
+      - ./output:/data/output
+    deploy:
+      resources:
+        limits:
+          memory: ${memory}
+        reservations:
+          memory: ${initial}
