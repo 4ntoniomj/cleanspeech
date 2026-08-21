@@ -2,6 +2,7 @@ import whisper
 import sys
 import os
 import subprocess
+import shutil
 
 # Comprobamos que haya parametros y si no le damos valor.
 if len(sys.argv) == 1:
@@ -33,14 +34,14 @@ archivo_salida = "./output/transcripcion.txt"
 
 # Guardamos en "resultado" la transcripcion completa
 print("[+] Transcribiendo el video o audio...")
-resultado = modelo.transcribe(origen, language=idioma, fp16=False)
+resultado = modelo.transcribe(origen, language=idioma, fp16=False, word_timestamps=True)
 segmentos = resultado["segments"]
 
 # Declaramos i que lo usaremos para comprobar si es la primera iteración
 todo = []
 
 segmentos_agrupados = []
-margen_silencio = 0.3 # Si hay menos de 0.3 segundos no cortamos
+margen_silencio = 0.4 # Si hay menos de 0.4 segundos no cortamos
 
 # Iterando sobre los segmentos para darle forma al output
 for i in segmentos:
@@ -72,28 +73,65 @@ archivo_instrucciones = "./output/instrucciones.txt"
 video_final = "./output/neto.mp4"
 
 # Formato que pide ffmpeg
+print("Transcripcion completa. Preparando cortes exactos...")
+# Creamos una carpeta temporal para los clips
+os.makedirs("./output/temp", exist_ok=True)
+archivo_instrucciones = "./output/instrucciones.txt"
+video_final = "./output/neto.mp4"
+
+# 1. GENERAR LOS TROZOS EXACTOS (Renderizado preciso)
 with open(archivo_instrucciones, "w", encoding="utf-8") as f:
     f.write("ffconcat version 1.0\n")
-    for i in segmentos_agrupados:
-        f.write(f"file '../{origen}'\n")
-        f.write(f"inpoint {i['start']:.2f}\n")
-        f.write(f"outpoint {i['end']:.2f}\n")
+    
+    for indice, i in enumerate(segmentos_agrupados):
+        inicio = i["start"]
+        duracion = i["end"] - i["start"]
+        archivo_trozo = f"./output/temp/trozo_{indice}.mp4"
+        
+        print(f"[*] Cortando bloque {indice + 1}/{len(segmentos_agrupados)}...")
+        
+        comando_corte = [
+            "ffmpeg",
+            "-y",
+            "-ss", str(inicio),   # Busca el minuto exacto rápidamente
+            "-i", origen,         # Lee el video
+            "-t", str(duracion),  # Graba solo la duración de este fragmento
+            "-c:v", "libx264",    # Fuerza el recodificado para precisión milimétrica
+            "-c:a", "aac",
+            archivo_trozo
+        ]
+        
+        # Ejecuta el corte en silencio para no saturar tu pantalla
+        subprocess.run(comando_corte, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        
+        # Apunta este clip en la lista final
+        f.write(f"file 'temp/trozo_{indice}.mp4'\n")
 
-print("[+] Instrucciones guardadas. Recortando el video.")
+print("[+] Todos los trozos generados. Uniendo el video final...")
 
-comando_ffmpeg = [
+# 2. PEGAR LOS TROZOS (Instantáneo y sin errores)
+comando_unir = [
     "ffmpeg",
-    "-y",                  # Sobrescribir el archivo de salida si ya existe
-    "-f", "concat",        # Usar la función de concatenar
-    "-safe", "0",          # Evitar errores de permisos con las rutas de los archivos
-    "-i", archivo_instrucciones, # Le pasamos nuestro archivo .txt generado
-    "-c:v", "libx264",          # Recodifica el video con precisión
-    "-c:a", "aac",              # Recodifica el audio
-    video_final            # Nombre del archivo resultante
+    "-y",
+    "-f", "concat",
+    "-safe", "0",
+    "-i", archivo_instrucciones,
+    "-c", "copy",  # Ahora sí usamos 'copy' porque los trozos ya están renderizados
+    video_final
 ]
-proceso = subprocess.run(comando_ffmpeg, capture_output=True, text=True)
+
+proceso = subprocess.run(comando_unir, capture_output=True, text=True)
 
 if proceso.returncode != 0:
-    print("[!] Algo ha fallado" + proceso.stderr)
+    print("[!] Algo ha fallado al unir:\n" + proceso.stderr)
 else:
     print(f"\n[+] ¡Proceso terminado! Video limpio guardado en: {video_final}")
+    
+    # 3. LIMPIEZA DE LA BASURA TEMPORAL
+    print("[*] Limpiando archivos temporales...")
+    try:
+        shutil.rmtree("./output/temp")
+        os.remove(archivo_instrucciones)
+        print("[+] Limpieza completada. ¡Carpeta limpia!")
+    except Exception as e:
+        print(f"[!] Aviso: No se pudo borrar la basura temporal automáticamente: {e}")
